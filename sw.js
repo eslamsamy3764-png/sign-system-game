@@ -1,5 +1,5 @@
 const FILES = ["./camera-192.png", "./camera-512.png", "./game.css", "./game.js", "./index.html", "./manifest.webmanifest", "./maskable-512.png", "./setup.js"];
-const VERSION = "f6c650bc56ef67f0";
+const VERSION = "08080727bcdaf09a";
 const SCOPE = self.registration.scope;
 const PREFIX = 'sign-system:' + SCOPE + ':';
 const CACHE = PREFIX + VERSION;
