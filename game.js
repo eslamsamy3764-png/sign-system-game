@@ -471,6 +471,7 @@ function SignArt({
 /* ---------- start screen ---------- */
 function Home({
     onPlay: onPlay,
+    onTrainer: onTrainer,
     muted: muted,
     onToggle: onToggle
 }) {
@@ -503,6 +504,13 @@ function Home({
         }, h(SignArt, {
             camera: cn[0]
         })))
+    }, {
+        key: "colour",
+        title: "ألوان",
+        sub: "لوّن العلامة",
+        art: h(SignArt, {
+            camera: cn[9]
+        })
     }];
     return h("main", {
         className: "ss-page sh-home",
@@ -537,7 +545,11 @@ function Home({
         }, tile.title), h("span", {
             className: "sh-tile-sub"
         }, tile.sub));
-    })), CREDITS));
+    })), CREDITS, h("button", {
+        type: "button",
+        className: "sh-trainer-link",
+        onClick: onTrainer
+    }, "للمدرّب")));
 }
 
 /* ---------- camera board ---------- */
@@ -627,6 +639,7 @@ function CameraDialog({
         }
         bank.play("shutter");
         playEl(ambient.current, muted);
+        STORE.add("reveal", { id: camera.id, at: Date.now() });
         var t = window.setTimeout(function () {
             setReady(true);
         }, 500);
@@ -840,6 +853,7 @@ function PuzzleGame({
         }
         var next = placed.concat([piece]);
         var done = next.length === 4;
+        if (done) STORE.add("puzzle", { id: camera.id, at: Date.now() });
         setPlaced(next);
         setPicked(null);
         setHint(null);
@@ -1089,41 +1103,134 @@ function PuzzleGame({
     })));
 }
 
-/* ---------- memory game ---------- */
-function buildDeck() {
-    var places = shuffle(cn).slice(0, 6);
+
+/* ---------- progress kept on the device (for the trainer view) ---------- */
+var STORE = {
+    key: "sign-system:progress:v1",
+    empty: function () {
+        return { reveal: {}, puzzle: {}, colour: {}, memory: [] };
+    },
+    read: function () {
+        try {
+            var raw = window.localStorage.getItem(STORE.key);
+            var d = raw ? JSON.parse(raw) : null;
+            if (!d || typeof d !== "object") return STORE.empty();
+            d.reveal = d.reveal || {};
+            d.puzzle = d.puzzle || {};
+            d.colour = d.colour || {};
+            d.memory = Array.isArray(d.memory) ? d.memory : [];
+            return d;
+        } catch (e) {
+            return STORE.empty();
+        }
+    },
+    write: function (d) {
+        try {
+            window.localStorage.setItem(STORE.key, JSON.stringify(d));
+        } catch (e) {}
+    },
+    add: function (kind, entry) {
+        var d = STORE.read();
+        if (kind === "memory") {
+            d.memory = d.memory.concat([entry]).slice(-40);
+        } else {
+            d[kind] = d[kind] || {};
+            d[kind][String(entry.id)] = entry.at;
+        }
+        STORE.write(d);
+    },
+    clear: function () {
+        try {
+            window.localStorage.removeItem(STORE.key);
+        } catch (e) {}
+    }
+};
+
+function whenLabel(ts) {
+    try {
+        var d = new Date(ts);
+        return d.toLocaleDateString("ar-EG", { day: "numeric", month: "short" }) + " · " +
+            d.toLocaleTimeString("ar-EG", { hour: "numeric", minute: "2-digit" });
+    } catch (e) {
+        return "";
+    }
+}
+
+
+/* ---------- memory game, with two levels ---------- */
+var LEVELS = [{ pairs: 3, label: "سهل", note: "٦ كروت · ٣ أزواج" }, { pairs: 6, label: "أكبر", note: "١٢ كارت · ٦ أزواج" }];
+
+function buildDeck(pairs) {
+    var places = shuffle(cn).slice(0, pairs);
     var cards = [];
     places.forEach(function (c) {
-        cards.push({
-            id: "p" + c.id,
-            camera: c,
-            face: "photo"
-        });
-        cards.push({
-            id: "s" + c.id,
-            camera: c,
-            face: "sign"
-        });
+        cards.push({ id: "p" + c.id, camera: c, face: "photo" });
+        cards.push({ id: "s" + c.id, camera: c, face: "sign" });
     });
     return shuffle(cards);
 }
 
+function LevelPicker({
+    onPick: onPick,
+    onBack: onBack,
+    muted: muted,
+    onToggle: onToggle
+}) {
+    return h("main", {
+        className: "ss-page sh-memory",
+        lang: "ar"
+    }, h(TopBar, {
+        title: "لعبة الذاكرة",
+        onBack: onBack,
+        muted: muted,
+        onToggle: onToggle
+    }), h("p", {
+        className: "sh-lead"
+    }, "اختار عدد الكروت اللي تناسب الطفل."), h("div", {
+        className: "sh-levels"
+    }, LEVELS.map(function (lv) {
+        return h("button", {
+            key: lv.pairs,
+            type: "button",
+            className: "sh-level",
+            onClick: function () {
+                onPick(lv.pairs);
+            }
+        }, h("span", {
+            className: "sh-level-title"
+        }, lv.label), h("span", {
+            className: "sh-level-note"
+        }, lv.note), h("span", {
+            className: "sh-level-cards"
+        }, Array.from({ length: lv.pairs * 2 }).map(function (_, i) {
+            return h("span", {
+                key: i,
+                className: "sh-level-card"
+            });
+        })));
+    })));
+}
+
 function MemoryGame({
+    level: level,
+    onPickLevel: onPickLevel,
     muted: muted,
     onBack: onBack,
     onToggle: onToggle
 }) {
     var deckState = I.useState(function () {
-        return buildDeck();
+        return buildDeck(level);
     }), deck = deckState[0], setDeck = deckState[1];
     var upState = I.useState([]), up = upState[0], setUp = upState[1];
     var foundState = I.useState([]), found = foundState[0], setFound = foundState[1];
     var hintState = I.useState([]), hint = hintState[0], setHint = hintState[1];
     var msgState = I.useState("اقلب كرتين وشوف لو بيمثلوا نفس المكان."), msg = msgState[0], setMsg = msgState[1];
-    var done = found.length === 6;
+    var triesState = I.useState(0), tries = triesState[0], setTries = triesState[1];
+    var done = found.length === level;
     var lock = I.useRef(false);
     var gameTimers = I.useRef([]);
     var hintTimer = I.useRef(null);
+    var recorded = I.useRef(false);
 
     function later(fn, ms) {
         var t = window.setTimeout(fn, ms);
@@ -1146,13 +1253,18 @@ function MemoryGame({
     }, []);
 
     I.useEffect(function () {
+        if (!done || recorded.current) return;
+        recorded.current = true;
+        STORE.add("memory", { level: level, tries: tries, at: Date.now() });
+    }, [done]);
+
+    I.useEffect(function () {
         if (hintTimer.current) window.clearTimeout(hintTimer.current);
         if (done) return;
         setHint([]);
         hintTimer.current = window.setTimeout(function () {
-            var open = found.slice();
             var card = deck.find(function (c) {
-                return open.indexOf(c.camera.id) === -1;
+                return found.indexOf(c.camera.id) === -1;
             });
             if (!card) return;
             var pair = deck.map(function (c, i) {
@@ -1182,14 +1294,15 @@ function MemoryGame({
         }
         var a = deck[next[0]], b = deck[next[1]];
         lock.current = true;
+        setTries(tries + 1);
         if (a.camera.id === b.camera.id) {
-            var isLast = found.length === 5;
+            var isLast = found.length === level - 1;
             later(function () {
                 setFound(found.concat([a.camera.id]));
                 setUp([]);
                 lock.current = false;
                 bank.play(isLast ? "win" : "match");
-                setMsg(isLast ? "خلصت اللعبة! لقيت كل الأزواج الستة." : "صح! " + a.camera.label + ".");
+                setMsg(isLast ? "خلصت اللعبة! لقيت كل الأزواج." : "صح! " + a.camera.label + ".");
             }, 420);
         } else {
             later(function () {
@@ -1205,10 +1318,12 @@ function MemoryGame({
         clearGameTimers();
         if (hintTimer.current) window.clearTimeout(hintTimer.current);
         lock.current = false;
-        setDeck(buildDeck());
+        recorded.current = false;
+        setDeck(buildDeck(level));
         setUp([]);
         setFound([]);
         setHint([]);
+        setTries(0);
         setMsg("اقلب كرتين وشوف لو بيمثلوا نفس المكان.");
     }
 
@@ -1224,8 +1339,9 @@ function MemoryGame({
         className: "sh-lead"
     }, "اقلب كرتين. لو الصورة والعلامة لنفس المكان، يفضلوا مفتوحين."), h("div", {
         className: "sh-mem-bar"
-    }, h("span", null, "الأزواج: ", ar(found.length), " من ٦")), h("div", {
-        className: "sh-mem-grid"
+    }, h("span", null, "الأزواج: ", ar(found.length), " من ", ar(level))), h("div", {
+        className: "sh-mem-grid",
+        "data-size": level * 2
     }, deck.map(function (card, i) {
         var isUp = up.indexOf(i) !== -1 || found.indexOf(card.camera.id) !== -1;
         var isMatched = found.indexOf(card.camera.id) !== -1;
@@ -1270,6 +1386,10 @@ function MemoryGame({
     }, "العب تاني"), h("button", {
         className: "sp-button",
         type: "button",
+        onClick: onPickLevel
+    }, "مستوى تاني"), h("button", {
+        className: "sp-button",
+        type: "button",
         onClick: onBack
     }, "الألعاب التانية")) : h(Fragment, null, h("button", {
         className: "sp-button",
@@ -1282,12 +1402,330 @@ function MemoryGame({
     }, "ارجع"))));
 }
 
+/* ---------- colouring ---------- */
+var PALETTE = ["#e4572e", "#f5a623", "#ffd15c", "#7ec36a", "#4aa3c7", "#7a63c9", "#e06ba8", "#6b4b3a", "#ffffff", "#2f2a26"];
+
+function ColourPick({
+    onPick: onPick,
+    onBack: onBack,
+    muted: muted,
+    onToggle: onToggle
+}) {
+    var signs = cn.filter(function (c) {
+        return !!c.sign;
+    });
+    return h("main", {
+        className: "ss-page",
+        lang: "ar"
+    }, h(TopBar, {
+        title: "ألوان",
+        onBack: onBack,
+        muted: muted,
+        onToggle: onToggle
+    }), h("p", {
+        className: "sh-lead"
+    }, "اختار علامة عشان تلوّنها."), h("div", {
+        className: "sh-pick"
+    }, signs.map(function (c) {
+        return h("button", {
+            key: c.id,
+            type: "button",
+            className: "sh-pick-card",
+            onClick: function () {
+                onPick(c);
+            }
+        }, h("span", {
+            className: "sh-pick-art"
+        }, h(SignArt, {
+            camera: c
+        })), h("span", {
+            className: "sh-pick-label"
+        }, c.label));
+    })));
+}
+
+function Colouring({
+    camera: camera,
+    onBack: onBack,
+    muted: muted,
+    onToggle: onToggle
+}) {
+    var canvasRef = I.useRef(null);
+    var strokes = I.useRef([]);
+    var current = I.useRef(null);
+    var base = I.useRef(null);
+    var [colourState, setColourState] = I.useState(PALETTE[0]);
+    var [emptyState, setEmptyState] = I.useState(true);
+
+    var W = 600, H = 666;
+
+    function paint() {
+        var cv = canvasRef.current;
+        if (!cv) return;
+        var ctx = cv.getContext("2d");
+        ctx.clearRect(0, 0, W, H);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, W, H);
+        if (base.current) ctx.drawImage(base.current, 0, 0, W, H);
+        strokes.current.forEach(function (stroke) {
+            ctx.strokeStyle = stroke.colour;
+            ctx.lineWidth = stroke.width;
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+            ctx.beginPath();
+            stroke.points.forEach(function (pt, i) {
+                if (i === 0) ctx.moveTo(pt[0], pt[1]);
+                else ctx.lineTo(pt[0], pt[1]);
+            });
+            if (stroke.points.length === 1) {
+                ctx.lineTo(stroke.points[0][0] + 0.1, stroke.points[0][1] + 0.1);
+            }
+            ctx.stroke();
+        });
+    }
+
+    I.useEffect(function () {
+        var img = new Image();
+        img.onload = function () {
+            base.current = img;
+            paint();
+        };
+        img.src = camera.sign || "";
+        return function () {
+            base.current = null;
+        };
+    }, []);
+
+    function pos(e) {
+        var cv = canvasRef.current;
+        var box = cv.getBoundingClientRect();
+        return [(e.clientX - box.left) * W / box.width, (e.clientY - box.top) * H / box.height];
+    }
+
+    function down(e) {
+        if (e.button !== undefined && e.button !== 0) return;
+        var cv = canvasRef.current;
+        try {
+            cv.setPointerCapture(e.pointerId);
+        } catch (err) {}
+        current.current = { colour: colourState, width: 30, points: [pos(e)] };
+        setEmptyState(false);
+        paint();
+        var ctx = cv.getContext("2d");
+        ctx.strokeStyle = colourState;
+        ctx.lineWidth = 30;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        var pt = current.current.points[0];
+        ctx.moveTo(pt[0], pt[1]);
+        ctx.lineTo(pt[0] + 0.1, pt[1] + 0.1);
+        ctx.stroke();
+    }
+
+    function move(e) {
+        if (!current.current) return;
+        var pt = pos(e);
+        var pts = current.current.points;
+        var last = pts[pts.length - 1];
+        if (Math.abs(pt[0] - last[0]) + Math.abs(pt[1] - last[1]) < 2) return;
+        pts.push(pt);
+        var ctx = canvasRef.current.getContext("2d");
+        ctx.strokeStyle = current.current.colour;
+        ctx.lineWidth = current.current.width;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(last[0], last[1]);
+        ctx.lineTo(pt[0], pt[1]);
+        ctx.stroke();
+    }
+
+    function up() {
+        if (!current.current) return;
+        strokes.current.push(current.current);
+        current.current = null;
+    }
+
+    function undo() {
+        strokes.current.pop();
+        setEmptyState(strokes.current.length === 0);
+        paint();
+    }
+
+    function clearAll() {
+        strokes.current = [];
+        setEmptyState(true);
+        paint();
+    }
+
+    function save() {
+        var cv = canvasRef.current;
+        if (!cv) return;
+        STORE.add("colour", { id: camera.id, at: Date.now() });
+        try {
+            var url = cv.toDataURL("image/png");
+            var a = document.createElement("a");
+            a.href = url;
+            a.download = "علامة-" + camera.label + ".png";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+        } catch (e) {}
+    }
+
+    return h("main", {
+        className: "ss-page sh-colour",
+        lang: "ar"
+    }, h(TopBar, {
+        title: "ألوان: " + camera.label,
+        onBack: onBack,
+        muted: muted,
+        onToggle: onToggle
+    }), h("div", {
+        className: "sh-canvas-wrap"
+    }, h("canvas", {
+        ref: canvasRef,
+        width: W,
+        height: H,
+        className: "sh-canvas",
+        onPointerDown: down,
+        onPointerMove: move,
+        onPointerUp: up,
+        onPointerCancel: up,
+        "aria-label": "لوحة تلوين علامة " + camera.label
+    })), h("div", {
+        className: "sh-palette",
+        role: "group",
+        "aria-label": "الألوان"
+    }, PALETTE.map(function (c) {
+        return h("button", {
+            key: c,
+            type: "button",
+            className: "sh-swatch",
+            "data-on": colourState === c,
+            style: {
+                background: c
+            },
+            "aria-label": "لون",
+            "aria-pressed": colourState === c,
+            onClick: function () {
+                setColourState(c);
+            }
+        });
+    })), h("div", {
+        className: "sp-actions"
+    }, h("button", {
+        className: "sp-button",
+        type: "button",
+        onClick: undo,
+        disabled: emptyState
+    }, "تراجع"), h("button", {
+        className: "sp-button",
+        type: "button",
+        onClick: clearAll,
+        disabled: emptyState
+    }, "امسح"), h("button", {
+        className: "sp-button sp-primary",
+        type: "button",
+        onClick: save
+    }, "احفظ الصورة")));
+}
+
+/* ---------- trainer view ---------- */
+function Trainer({
+    onBack: onBack,
+    muted: muted,
+    onToggle: onToggle
+}) {
+    var dataState = I.useState(function () {
+        return STORE.read();
+    }), data = dataState[0], setData = dataState[1];
+    var revealed = cn.filter(function (c) {
+        return data.reveal[c.id];
+    }).length;
+    var puzzled = cn.filter(function (c) {
+        return data.puzzle[c.id];
+    }).length;
+    var coloured = cn.filter(function (c) {
+        return data.colour[c.id];
+    }).length;
+    var rounds = data.memory.slice().reverse();
+
+    return h("main", {
+        className: "ss-page sh-trainer",
+        lang: "ar"
+    }, h(TopBar, {
+        title: "للمدرّب",
+        onBack: onBack,
+        muted: muted,
+        onToggle: onToggle
+    }), h("p", {
+        className: "sh-lead"
+    }, "ده سجل النشاط على التابلت ده. اللعبة مش بتفرّق بين الأطفال، فالأرقام دي مجموع كل اللي اتلعب هنا."), h("div", {
+        className: "sh-stats"
+    }, h("div", {
+        className: "sh-stat"
+    }, h("b", null, ar(revealed), " من ", ar(cn.length)), h("span", null, "كاميرات اتفتحت")), h("div", {
+        className: "sh-stat"
+    }, h("b", null, ar(puzzled), " من ", ar(cn.length)), h("span", null, "علامات اتركبت")), h("div", {
+        className: "sh-stat"
+    }, h("b", null, ar(coloured), " من ", ar(cn.length)), h("span", null, "علامات اتلوّنت"))), h("h2", {
+        className: "sh-trainer-h"
+    }, "الأماكن"), h("ul", {
+        className: "sh-places"
+    }, cn.map(function (c) {
+        return h("li", {
+            key: c.id,
+            className: "sh-place"
+        }, h("span", {
+            className: "sh-place-name"
+        }, c.label), h("span", {
+            className: "sh-chips"
+        }, h("span", {
+            className: "sh-chip",
+            "data-on": !!data.reveal[c.id]
+        }, "شاف"), h("span", {
+            className: "sh-chip",
+            "data-on": !!data.puzzle[c.id]
+        }, "ركّب"), h("span", {
+            className: "sh-chip",
+            "data-on": !!data.colour[c.id]
+        }, "لوّن")));
+    })), h("h2", {
+        className: "sh-trainer-h"
+    }, "جولات الذاكرة على التابلت ده"), rounds.length ? h("ul", {
+        className: "sh-rounds"
+    }, rounds.slice(0, 10).map(function (r, i) {
+        return h("li", {
+            key: i,
+            className: "sh-round"
+        }, whenLabel(r.at), " · ", ar(r.level), " أزواج · ", ar(r.tries), " محاولة");
+    })) : h("p", {
+        className: "sh-empty"
+    }, "لسه مفيش جولات."), h("div", {
+        className: "sp-actions"
+    }, h("button", {
+        className: "sp-button",
+        type: "button",
+        onClick: function () {
+            STORE.clear();
+            setData(STORE.read());
+        }
+    }, "امسح كل السجل"), h("button", {
+        className: "sp-button",
+        type: "button",
+        onClick: onBack
+    }, "ارجع")));
+}
+
+
 /* ---------- root ---------- */
 function Game() {
     var viewState = I.useState("home"), view = viewState[0], setView = viewState[1];
     var mutedState = I.useState(false), muted = mutedState[0], setMuted = mutedState[1];
     var cameraState = I.useState(null), camera = cameraState[0], setCamera = cameraState[1];
     var dialogState = I.useState(false), dialog = dialogState[0], setDialog = dialogState[1];
+    var levelState = I.useState(3), level = levelState[0], setLevel = levelState[1];
     var lastFocus = I.useRef(null);
 
     bank.muted = muted;
@@ -1295,6 +1733,10 @@ function Game() {
     function go(next) {
         bank.stop();
         setView(next);
+    }
+
+    function toggleMute() {
+        setMuted(!muted);
     }
 
     function openCamera(c) {
@@ -1307,9 +1749,7 @@ function Game() {
         setDialog(false);
         if (lastFocus.current && lastFocus.current.focus) {
             try {
-                lastFocus.current.focus({
-                    preventScroll: true
-                });
+                lastFocus.current.focus({ preventScroll: true });
             } catch (e) {}
         }
     }
@@ -1322,79 +1762,74 @@ function Game() {
 
     var screen;
     if (view === "board") {
-        screen = h(Board, {
-            onOpen: openCamera,
-            onBack: function () {
-                go("home");
-            },
-            muted: muted,
-            onToggle: function () {
-                setMuted(!muted);
-            }
-        });
+        screen = h(Board, { onOpen: openCamera, onBack: function () { go("home"); }, muted: muted, onToggle: toggleMute });
     } else if (view === "picker") {
         screen = h(PuzzlePicker, {
-            onPick: function (c) {
-                setCamera(c);
-                setView("puzzle");
-            },
-            onBack: function () {
-                go("home");
-            },
-            muted: muted,
-            onToggle: function () {
-                setMuted(!muted);
-            }
+            onPick: function (c) { setCamera(c); setView("puzzle"); },
+            onBack: function () { go("home"); },
+            muted: muted, onToggle: toggleMute
         });
     } else if (view === "puzzle" && camera) {
         screen = h(PuzzleGame, {
-            camera: camera,
-            muted: muted,
-            onBack: function () {
-                go("picker");
-            },
-            onNext: function () {
-                go("picker");
-            },
-            onToggle: function () {
-                setMuted(!muted);
-            }
+            camera: camera, muted: muted,
+            onBack: function () { go("picker"); },
+            onNext: function () { go("picker"); },
+            onToggle: toggleMute
+        });
+    } else if (view === "levels") {
+        screen = h(LevelPicker, {
+            onPick: function (pairs) { setLevel(pairs); setView("memory"); },
+            onBack: function () { go("home"); },
+            muted: muted, onToggle: toggleMute
         });
     } else if (view === "memory") {
         screen = h(MemoryGame, {
+            level: level,
+            onPickLevel: function () { go("levels"); },
             muted: muted,
-            onBack: function () {
-                go("home");
-            },
-            onToggle: function () {
-                setMuted(!muted);
-            }
+            onBack: function () { go("home"); },
+            onToggle: toggleMute
+        });
+    } else if (view === "colourPick") {
+        screen = h(ColourPick, {
+            onPick: function (c) { setCamera(c); setView("colour"); },
+            onBack: function () { go("home"); },
+            muted: muted, onToggle: toggleMute
+        });
+    } else if (view === "colour" && camera) {
+        screen = h(Colouring, {
+            camera: camera, muted: muted,
+            onBack: function () { go("colourPick"); },
+            onToggle: toggleMute
+        });
+    } else if (view === "trainer") {
+        screen = h(Trainer, {
+            onBack: function () { go("home"); },
+            muted: muted, onToggle: toggleMute
         });
     } else {
         screen = h(Home, {
             onPlay: function (key) {
-                go(key === "board" ? "board" : key === "puzzle" ? "picker" : "memory");
+                if (key === "board") go("board");
+                else if (key === "puzzle") go("picker");
+                else if (key === "memory") go("levels");
+                else if (key === "colour") go("colourPick");
             },
+            onTrainer: function () { go("trainer"); },
             muted: muted,
-            onToggle: function () {
-                setMuted(!muted);
-            }
+            onToggle: toggleMute
         });
     }
 
-    return h(Vo, {
-        lang: "ar",
-        dir: "rtl"
-    }, h(AudioBank), screen, dialog && camera && h(CameraDialog, {
+    return h(Vo, { lang: "ar", dir: "rtl" }, h(AudioBank), screen, dialog && camera && h(CameraDialog, {
         camera: camera,
         muted: muted,
-        onToggle: function () {
-            setMuted(!muted);
-        },
+        onToggle: toggleMute,
         onClose: closeCamera,
         onPuzzle: toPuzzle
     }));
 }
+
 
 var CREDITS = (
 P.default.createElement("details", {
