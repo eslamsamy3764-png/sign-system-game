@@ -3415,6 +3415,11 @@ main.ss-page > .ss-board { margin-inline: auto; }
   97% { box-shadow: 0 30px 50px -30px rgba(18, 17, 15, .8), 0 0 0 1px rgba(255, 255, 255, .95) inset, 0 0 0 4px rgba(255, 90, 26, .2); }
 }
 
+/* v5g — wide screens: keep the tiles at two per row so the type never runs into the art */
+@media (min-width: 620px) {
+  .sh-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 780px; margin-inline: auto; }
+}
+
 </style>
 <style>.sa-top{display:none}</style>
 </head>
