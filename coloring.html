@@ -45,11 +45,7 @@
   .card .layer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:0;
     transition:opacity .35s var(--ease)}
   .card .layer.on{opacity:1}
-  #ink{opacity:.92}
-  .hint{position:absolute;left:50%;bottom:2px;transform:translate(-50%,14px);background:var(--ink);z-index:9;
-    color:#fff;padding:10px 16px;border-radius:14px;font-size:15px;opacity:0;pointer-events:none;
-    transition:all .35s var(--ease);white-space:nowrap;box-shadow:var(--shadow)}
-  .hint.show{opacity:1;transform:translate(-50%,0)}
+  #ink{opacity:1}
   .ref{position:absolute;inset:0;display:grid;place-items:center;background:rgba(246,244,240,.74);
     opacity:0;pointer-events:none;transition:opacity .3s var(--ease);z-index:8}
   .ref.show{opacity:1;pointer-events:auto}
@@ -62,8 +58,8 @@
   .ref .lbl{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);background:var(--ink);
     color:#fff;padding:7px 14px;border-radius:12px;font-size:14px;font-weight:700;white-space:nowrap}
 
-  .palette{display:grid;grid-template-columns:repeat(3,64px);gap:14px 18px;justify-content:center;
-    justify-items:center;padding:14px 4px 10px;max-width:600px;transition:opacity .35s var(--ease)}
+  .palette{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;padding:14px 4px 10px;
+    max-width:600px;transition:opacity .35s var(--ease)}
   .palette.away{opacity:0;pointer-events:none}
   .swatch{width:64px;height:64px;border-radius:22px;border:0;cursor:pointer;position:relative;
     box-shadow:0 10px 22px -12px rgba(18,35,58,.5);
@@ -109,10 +105,7 @@
       <div id="layers"></div>
       <img id="ink" class="layer on" alt="">
     </div>
-    <div class="ref" id="ref">
-      <div class="pic"><i id="refBg"></i><img id="refInk" alt=""><span class="lbl">شوف الإشارة كده</span></div>
     </div>
-    <div class="hint" id="hint"></div>
   </div>
   <div class="palette" id="palette"></div>
 </section>
@@ -169,7 +162,7 @@ Object.keys(DATA).forEach(id=>{
 
 /* ---------- play ---------- */
 const card=document.getElementById('card'), layers=document.getElementById('layers');
-const hint=document.getElementById('hint'), fill=document.getElementById('fill');
+const fill=document.getElementById('fill');
 const palette=document.getElementById('palette');
 let cur=null, selected=null, mapData=null, parts=[];
 
@@ -178,32 +171,20 @@ function open(id){
   document.getElementById('title').textContent=cur.name;
   document.getElementById('home').classList.add('hidden');
   document.getElementById('play').classList.remove('hidden');
-  document.getElementById('ink').src=cur.inkDark||cur.ink;
-  document.getElementById('refBg').style.background=cur.bg;
-  document.getElementById('refInk').src=cur.ink;
+  document.getElementById('ink').src=cur.ink;
   layers.innerHTML='';
   const bgc=document.getElementById('bgc').getContext('2d');
-  bgc.fillStyle='#fbf8f2'; bgc.fillRect(0,0,186,206);
+  bgc.fillStyle=cur.bg; bgc.fillRect(0,0,186,206);
 
   parts=cur.parts.map((p,k)=>({...p,i:k,done:false,el:null}));
   parts.forEach(p=>{
-    const img=document.createElement('img');
-    img.className='layer'; img.src=cur.masks[p.i]; img.alt='';
-    layers.appendChild(img); p.el=img;
+    const cv=document.createElement('canvas');
+    cv.width=186; cv.height=206; cv.className='layer';
+    layers.appendChild(cv); p.el=cv;
+    p.mask=new Image(); p.mask.src=cur.masks[p.i];
   });
 
-  const need=[...new Set(parts.map(p=>p.c))];
-  const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
-  const far=(a,b)=>{const A=rgb(C[a]||a),B=rgb(C[b]||b);
-    return Math.hypot(A[0]-B[0],A[1]-B[1],A[2]-B[2])>78;};
-  const pool=Object.keys(C).filter(c=>!need.includes(c));
-  for(let i=pool.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[pool[i],pool[j]]=[pool[j],pool[i]];}
-  const colours=[...need];
-  for(const c of pool){
-    if(colours.length>=6) break;
-    if(colours.every(o=>far(c,o)) && far(c,'#fbf8f2') && far(c,'#f6f4f0')) colours.push(c);
-  }
-  for(let i=colours.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[colours[i],colours[j]]=[colours[j],colours[i]];}
+  const colours=[...new Set(parts.map(p=>p.c))];
   selected=colours[0];
   palette.innerHTML='';
   colours.forEach(c=>{
@@ -237,20 +218,6 @@ function refresh(){
   if(done===parts.length) win();
 }
 
-const ref=document.getElementById('ref');
-function showRef(){
-  ref.classList.add('show');
-  clearTimeout(showRef.t);
-  showRef.t=setTimeout(()=>ref.classList.remove('show'),4500);
-}
-ref.onclick=()=>{clearTimeout(showRef.t); ref.classList.remove('show');};
-
-function showHint(t){
-  hint.textContent=t; hint.classList.add('show');
-  clearTimeout(showHint.t);
-  showHint.t=setTimeout(()=>hint.classList.remove('show'),2400);
-}
-
 card.addEventListener('pointerdown',ev=>{
   if(!mapData) return;
   const r=card.getBoundingClientRect();
@@ -260,30 +227,32 @@ card.addEventListener('pointerdown',ev=>{
   const idx=mapData[(y*186+x)*4]/25-1;
   if(idx<0) return;
   const part=parts.find(p=>p.i===idx);
-  if(!part||part.done) return;
-  if(part.c===selected){
-    part.el.style.opacity=''; part.done=true; part.el.classList.add('on'); sPop(); refresh();
-  }else{
-    part.el.style.opacity=.4; setTimeout(()=>{part.el.style.opacity=0;},280);
-    showHint('ده مش لونه… شوف الإشارة');
-    showRef();
-    sNo();
-  }
+  if(!part||!part.mask.complete) return;
+  paint(part, C[selected]);
+  if(!part.done){ part.done=true; sPop(); }
+  refresh();
 });
+
+function paint(part, colour){
+  const x=part.el.getContext('2d');
+  x.clearRect(0,0,186,206);
+  x.drawImage(part.mask,0,0);
+  x.globalCompositeOperation='source-in';
+  x.fillStyle=colour; x.fillRect(0,0,186,206);
+  x.globalCompositeOperation='source-over';
+  part.el.classList.add('on');
+}
 
 function snapshot(){
   return new Promise(res=>{
     const cv=document.createElement('canvas'); cv.width=372; cv.height=412;
     const x=cv.getContext('2d'); x.scale(2,2);
-    x.fillStyle='#fbf8f2'; x.fillRect(0,0,186,206);
-    const srcs=parts.filter(p=>p.done).map(p=>cur.masks[p.i]).concat([cur.inkDark||cur.ink]);
-    const imgs=[]; let loaded=0;
-    srcs.forEach((src,k)=>{
-      const im=new Image();
-      im.onload=()=>{ imgs[k]=im; if(++loaded===srcs.length){ imgs.forEach(i=>x.drawImage(i,0,0)); res(cv.toDataURL('image/png')); } };
-      im.src=src;
-    });
-    if(!srcs.length) res(cv.toDataURL('image/png'));
+    x.fillStyle=cur.bg; x.fillRect(0,0,186,206);
+    parts.filter(p=>p.done).forEach(p=>x.drawImage(p.el,0,0));
+    const ink=new Image();
+    ink.onload=()=>{ x.drawImage(ink,0,0); res(cv.toDataURL('image/png')); };
+    ink.onerror=()=>res(cv.toDataURL('image/png'));
+    ink.src=cur.ink;
   });
 }
 
